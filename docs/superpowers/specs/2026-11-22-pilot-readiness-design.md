@@ -678,6 +678,14 @@ Task 6**, where it belongs with the artifact that has to emit it.
   every read and two neighbours in different zones cannot share a window. Either store minutes-with-offset, or
   define the window as "in the item's timezone" and say which. Both clients are affected, and no client can fix
   it — the value is gone before the response.
+- **An invalid lending-window set is accepted and then silently emptied** (found 2026-11-25, measured on the
+  artifact — `runbook.md`, "What does not work" 13 and the plan 2d pre-flight table). `parseJsonString` catches
+  every exception *including its own validation failure* and returns `emptyList()`
+  (`TimeIntervalModel.kt:46-56`), so a zero-length window, two touching or nested windows, or a duplicate answers
+  **200 on write** and then reads back as `[]` — which means *bookable on any date*. The owner's intended
+  restriction becomes an invitation, with nothing in the response to say so. Reject the set on write with a 400
+  naming the offending window. Two adjacent shapes are kept but can never match a booking (`startDayOfWeek >
+  endDayOfWeek`; a same-day window ending before it starts), which makes an item unbookable just as silently.
 - **Approval's overlap check is not atomic** (found in the Phase 0 review round, after that task shipped).
   `approveBooking` reads "is any CONFIRMED booking in this range" and then writes, with no lock and no
   database constraint between the two, so two approvals arriving together can both read *free* and both

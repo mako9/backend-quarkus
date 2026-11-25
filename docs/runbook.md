@@ -176,6 +176,19 @@ first; it is not a side effect of an unrelated PR.
     list). They are listed here, not fixed there, because the fix needs the community list's index resolved
     against a loaded page, which is a change of its own size — but nobody should read item 9 as "mobile edit is
     safe".
+13. **A lending window set that the server dislikes is accepted with HTTP 200 and then silently
+    disappears.** `TimeIntervalModel.parseJsonString` wraps the whole parse *and* the interval validation in
+    `catch (e: Exception) { println(...); emptyList() }` (`TimeIntervalModel.kt:46-56`), so an item whose stored
+    windows fail `areTimeIntervalModelsValid` answers `"availability": []` forever after. Measured on the artifact:
+    a zero-length window (`Tue 10:00–10:00`), two windows whose endpoints *touch* (`Mon 09–12` + `Mon 12–17`), an
+    exact duplicate, or a nested pair all return **200 on write**, and the following `GET` answers `[]` — after
+    which a Saturday booking is **accepted**, because no window means no restriction. The owner believes they have
+    restricted the item; the item is in fact bookable any date, and nothing in the response says so. Two
+    neighbouring shapes are *also* accepted and kept but can never match a booking — `startDayOfWeek >
+    endDayOfWeek`, and a same-day window whose end time precedes its start — so the item becomes unbookable with no
+    explanation. Fixing this belongs with plan 2b: reject an invalid set on write with a 400 that says which window
+    is at fault, rather than emptying it on read. Until then any client that lets an owner compose windows has to
+    refuse these shapes itself, which is what plan 2d's editor does.
 12. **A lending window's offset is thrown away by the backend.** Sent
     `{"startTimeAt":"08:30+01:00","endTimeAt":"12:00+01:00"}`, the artifact answers
     `{"startTimeAt":"08:30Z","endTimeAt":"12:00Z"}` — `TimeIntervalModel` keeps `startTimeAtInMinute` and
@@ -264,3 +277,42 @@ ignores unknown properties, and the 400 recorded on 2026-11-23 came from a body 
 fields rather than from the unknown ones; that claim had reached the spec, the Flutter model's comment, and
 `frontend-nextjs/app/models/item.ts`, and all three now say what was measured instead. And the offset row is a
 backend defect nobody had noticed.
+
+### 2026-11-25, plan 2d pre-flight: what the artifact accepts as a lending window
+
+Packaged jar, compose stack, token as `alice`, bookings as `jdoe`. Every row is a `POST /api/user/item/` with the
+windows in the left column, read back with `GET`, then a booking attempted. This is the contract plan 2d's editor
+is written against.
+
+| Windows sent | Write | `GET` answers | Saturday booking |
+|---|---|---|---|
+| `Mon–Wed 09:00–17:00` | 200 | the same four fields, verbatim | 400 `DATES_NOT_IN_INTERVAL` |
+| `Tue 10:00–12:00` | 200 | verbatim | 400 |
+| `Mon 09:00–12:00` + `Thu 14:00–18:00` | 200 | verbatim, order preserved | 400 |
+| `Mon–Sun 00:00–23:59` (whole week) | 200 | verbatim | **201** — correctly, it covers Saturday |
+| `Mon 23:59 → Tue 00:01` | 200 | verbatim | 400 |
+| `Tue 10:00–10:00` (zero length) | 200 | **`[]`** | **201 — unrestricted** |
+| `Mon 09–12` + `Mon 12–17` (touching) | 200 | **`[]`** | **201 — unrestricted** |
+| the same window twice | 200 | **`[]`** | **201 — unrestricted** |
+| `Mon–Wed 09–17` nested in `Mon–Thu 08–18` | 200 | **`[]`** | **201 — unrestricted** |
+| whole week + any second window | 200 | **`[]`** | **201 — unrestricted** |
+| `Mon 09–12` + `Mon 12:01–17` (one-minute gap) | 200 | verbatim | 400 |
+| `Mon–Wed 09–12` + `Wed 13–17` (days touch, times apart) | 200 | verbatim | 400 |
+| `Fri 09–17 → Mon` (`startDayOfWeek` > `endDayOfWeek`) | 200 | verbatim | 400, and **so is every other day** — the window can never match |
+| `Tue 12:00–10:00` (same day, backwards clock) | 200 | verbatim | 400, and nothing else matches either |
+
+Also measured here, and the reason neither client can restrict anything today: `availability` appears in the web
+app twice — the type in `app/models/item.ts` and `availability: itemData.availability` in `ownedItem.tsx:249` — and
+nowhere else, and `startDayOfWeek` appears in **no** `.tsx` file in either client. There is no availability editor
+on the web or on mobile, so the only way an owner has ever set a window is by PUTting JSON at the API, as this
+table does. The spec's line that "the owner sets or changes the window on the web" was never true.
+
+Bookings confirm the read side: a booking is allowed only when **one** window contains both its endpoints
+(`containsDates`, `TimeIntervalModel.kt:106`), so a Tue→Thu request against a `Mon–Wed` window is refused even
+though three of its days are inside, and `availableUntil` is checked before the windows, since a Friday past the
+date answers `DATE_EXCEEDS_AVAILABLE_UNTIL` rather than `DATES_NOT_IN_INTERVAL`.
+
+The client-side rule set the editor uses was written from this table and then run back over it: 17 of 17 rows
+predicted, including the two shapes the server keeps but can never match. `TimeIntervalModel.contains` has no
+wrap-around (`dayOfWeek >= start && <= end`), which is why `Fri → Mon` matches nothing, and its comparisons are
+inclusive at both ends, which is why windows that merely touch are invalid.
