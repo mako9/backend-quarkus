@@ -79,7 +79,7 @@ The validator's domain is a **draft** row — the four fields as `number | null`
 3. The three mobile seeding fixes must not undo 2c's carry-across: `test/widget/item_edit_screen_test.dart`'s "saving an edited item keeps the lending windows the server sent" must stay green, and must stay honest (the opened item and the `getItem` answer are *different* objects on purpose).
 4. No client may claim the server validates. Error copy says what is wrong with the owner's window, never "the server rejected it".
 5. The web and mobile `availableUntil` bodies must be the same instant for the same picked day.
-6. A row's `null` draft fields are reachable only from a wire value the client could not read; nothing in the UI can produce one. If a reviewer finds a control that can, that is a bug.
+6. A `null` *day* is reachable only from a wire value the client could not read; no control can produce one. A `null` *time* is reachable one way — the owner deletes the text in a time field — and the answer to that is to store no-time, name the broken window and disable Save, never to revert the field behind their back. If a reviewer finds any other control that can produce a null, that is a bug.
 
 ---
 
@@ -509,10 +509,10 @@ Create `frontend-nextjs/app/components/availabilityEditor.tsx`. Header comment s
  * keystroke is exactly the case it gets wrong. All the state lives in the parent instead, which makes the
  * row list a pure function of `drafts`.
  *
- * Two things are on purpose: a new row starts out complete and valid (Mon 09:00-17:00), so pressing "Add
- * window" can never leave the owner holding a set that blocks their own save button; and clearing a time
- * input is ignored rather than stored, so a row cannot hold a half-entered window. A row whose time came in
- * unreadable from the wire does show empty and is reported by `validateWindows`.
+ * Two things are on purpose. A new row starts complete and valid (Mon 09:00-17:00), so pressing "Add
+ * window" can never leave the owner holding a set that blocks their own save button. And a cleared time
+ * field is stored as no-time (null) and reported by `validateWindows` - not silently reverted to what was
+ * there before, which would put back a value the owner just deleted.
  *
  * The rules themselves are not here - they are in app/lib/availability.ts, because the Flutter app has to
  * enforce the identical set.
@@ -534,10 +534,12 @@ Layout per row: `<div className="horizontal_container">` with the two day `<sele
 `orange` is the existing warning colour (`foreignItem.tsx:95`). Narrowing on `rejection.code` is what makes `rejection.other` available without a cast, and the identity `t` the tests use means the rendered text is the key itself — which is what the page tests in Tasks 3 and 4 match on. The select options carry the wire's own numbering (`value={1}` is Monday), so a row's `<select>` state *is* its wire state. A time change handler ignores `''`:
 
 ```tsx
-onChange={(event) => patch(index, { startMinutes: event.target.value === '' ? draft.startMinutes : inputToMinutes(event.target.value) })}
+onChange={(event) => setMinutes(index, 'startMinutes', event.target.value)}   // '' stores null
 ```
 
-with a file-local `inputToMinutes('07:30')` → `450` and `minutesToInput(450)` → `'07:30'` (the display form, no `Z`). Do not reuse `toWireTime` for `value=`: a `time` input shows nothing for `'09:00Z'`.
+with file-local `parseTimeInput('07:30')` → `450` (`null` for a browser's half-typed `07:`, which is ignored rather than stored as a wrong time) and `minutesToInput(450)` → `'07:30'`, `minutesToInput(null)` → `''`. Do not reuse `toWireTime` for `value=`: a `time` input shows nothing for `'09:00Z'`.
+
+One test beyond the four above belongs here, because it is the case the design decision is about: clearing a time field emits `{ ...emptyDraft(), startMinutes: null }` and renders `item.availability.timeInvalid` — the table's own guard code, reached from the UI rather than from the wire.
 
 Run: `npx jest --ci app/components/availabilityEditor.test.tsx` → PASS.
 
