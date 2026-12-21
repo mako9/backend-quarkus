@@ -888,7 +888,12 @@ is called, not rendered, and there is no react-hooks lint here to catch getting 
   AvailabilityRejection? validateAvailability(List<AvailabilityDraft> drafts)
   ```
 - **`parseWireTime`, `toWireTime`, `containsMinute`, `validateAvailability` and the 21 rows must be the TypeScript module's, translated**: same codes, same check order, same verdicts. Deviating is the bug this plan's review exists to catch.
-- `CustomPicker` gains `{int initialIndex = 0}`, forwarded through both private pickers, and both private pickers gain `{super.key}` so `CustomPicker`'s own `super.key` reaches the element that holds the selection (today the constructor takes a key and drops it, so a value-derived key cannot force a re-seed). A value outside `0 … values.length - 1`, and an empty list, render nothing instead of throwing: `DropdownButton(value: widget._values[_selectedIndex])` currently throws a `RangeError` for an empty list, which `item_edit_screen.dart:250` can already hand it (`List.empty()` when the owner is in no community).
+- `CustomPicker` gains `{int initialIndex = 0}`, forwarded through both private pickers, and both private pickers gain `{super.key}` so `CustomPicker`'s own `super.key` reaches the element that holds the selection (today the constructor takes a key and drops it, so a value-derived key cannot force a re-seed). A value outside `0 … values.length - 1`, and an empty list, render nothing instead of throwing:
+`DropdownButton(value: widget._values[_selectedIndex])` is a `RangeError` on an empty list. **Corrected while
+executing:** this bullet claimed `item_edit_screen.dart:250` could already hand it `List.empty()`. It cannot — the
+picker is built only `if (_communityPage?.content.isNotEmpty == true)`, so that `?? List.empty()` was unreachable
+and the crash was latent, never live (Task 5's commit message repeated the claim; the runbook now records the
+correction, and the guards stay as tested coverage because a future caller's list really can be empty).
 
 - [ ] **Step 1: Write the failing rule test — the same table again**
 
@@ -939,8 +944,8 @@ testWidgets('starts on the index it is given, not on the first value', (tester) 
   expect(find.text('c'), findsOneWidget);
 });
 
-// item_edit_screen.dart hands this widget List.empty() when the owner is in no community, and
-// DropdownButton(value: _values[_selectedIndex]) throws a RangeError on an empty list.
+// Coverage, not a fixed crash: DropdownButton(value: _values[_selectedIndex]) throws a RangeError on an empty
+// list, and no current caller can hand one over (item_edit_screen only builds the picker for a non-empty page).
 testWidgets('an empty list renders nothing instead of throwing', (tester) async {
   await tester.pumpWidget(_wrap(CustomPicker(const [], (_) {})));
   expect(find.byType(CustomPicker), findsOneWidget);
@@ -965,9 +970,10 @@ git commit -m "feat: the lending-window rules on mobile, and a picker that can s
 checked in, and its test is the same 21-row table taken from the artifact measurement. Two clients that
 disagree about which window sets are valid would let an owner restrict an item into being bookable at any
 time by editing it in the more forgiving one." \
-  -m "CustomPicker had no way to show the current value, which an editor that seeds rows from the item needs,
-and it threw a RangeError on an empty list - reachable today from item_edit_screen when the owner is in no
-community."
+  -m "CustomPicker had no way to show the current value, which an editor that seeds rows from the item needs -
+it started on index 0 and dropped the key it was constructed with. It also now renders nothing on an empty list
+or an out-of-range seed instead of throwing a RangeError; that one is tested coverage rather than a live bug,
+since its only call site already guards for a non-empty list."
 ```
 
 ---

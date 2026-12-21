@@ -686,6 +686,11 @@ Task 6**, where it belongs with the artifact that has to emit it.
   restriction becomes an invitation, with nothing in the response to say so. Reject the set on write with a 400
   naming the offending window. Two adjacent shapes are kept but can never match a booking (`startDayOfWeek >
   endDayOfWeek`; a same-day window ending before it starts), which makes an item unbookable just as silently.
+  **Still open after plan 2d, and it has to stay open.** Since 2026-12-21 both clients refuse those sets before
+  sending them, which makes this defect invisible to an owner using either app — the guards are the only thing
+  standing between an owner and an item they believe is restricted, which is precisely why a client-side check is
+  not a fix. An owner at the API, a future third client, and any import path reach it unchanged; and a guard the
+  server does not share cannot survive its first direct write.
 - **Approval's overlap check is not atomic** (found in the Phase 0 review round, after that task shipped).
   `approveBooking` reads "is any CONFIRMED booking in this range" and then writes, with no lock and no
   database constraint between the two, so two approvals arriving together can both read *free* and both
@@ -744,6 +749,11 @@ Task 6**, where it belongs with the artifact that has to emit it.
   time, not at none. The consequence of that second fact is a product decision, recorded here rather than
   smuggled into a client fix: **until plan 2d gives mobile an availability editor, an item created on a phone has
   no lending window and can be booked for any date**, and the owner sets or changes the window on the web.
+  **Closed 2026-12-21 (plan 2d) — and that last clause was never true before it.** Both clients now compose
+  windows (`lib/widget/item/availability_editor.dart`, `app/components/availabilityEditor.tsx`) over one rule set
+  written twice (`lib/model/availability_rules.dart`, `app/lib/availability.ts`), enforced before the request
+  because the server still answers a bad set with 200 and then `[]`. What 2d could not do anything about: every
+  item that predates the editors is unrestricted and no payload distinguishes that from an owner who chose it.
   `frontend-nextjs/app/models/{item,community}.ts` need no further renames beyond Phase 1's.
 - Pagination: `custom_paginated_list.dart:71` only renders controls when
   `content.length > pageSize`, which the 10-item server page can never satisfy; and
@@ -751,17 +761,33 @@ Task 6**, where it belongs with the artifact that has to emit it.
 - `notification_screen.dart:26-27` marks everything read before the list is fetched.
 - `community_edit_screen.dart:156` `int.parse` on an empty radius; `:59-60` shows the
   create title in edit mode.
-- `item_edit_screen.dart` never seeds `_selectedDate` from `_item.availableUntil` when opening
-  an existing item (`:63` initialises it null, `:80` only sets it on an explicit pick), while
-  the button *displays* the stored value (`:272-274`). Saving an edit without touching the
-  picker therefore silently clears "available until" (`:305`). Web is the mirror image:
-  `pages/items/create.tsx:106` hardcodes `availableUntil: null`, so the web UI cannot set it
-  at all.
-- `item_edit_screen.dart:303-304` uses the wrong default community index when editing.
+- **Done 2026-12-21 (plan 2d).** `item_edit_screen.dart` never seeds `_selectedDate` from `_item.availableUntil`
+  when opening an existing item (`:63` initialises it null, `:80` only sets it on an explicit pick), while the
+  button *displays* the stored value (`:272-274`). Saving an edit without touching the picker therefore silently
+  clears "available until" (`:305`). Web is the mirror image: `pages/items/create.tsx:106` hardcodes
+  `availableUntil: null`, so the web UI cannot set it at all. Both sides now hold the item's own value until the
+  owner changes it, both offer a picker, and both mean the same instant by a picked day — local midnight, measured
+  equal on the artifact (`runbook.md`, 2026-12-21).
+- **Done 2026-12-21 (plan 2d).** `item_edit_screen.dart:303-304` used the wrong default community index when
+  editing: the picker sat on 0, so saving an item that lives in another community moved it there. The form resolves
+  the item's own community against the loaded page and re-seeds the picker when it arrives.
 - `item_service.dart:64` null cast; `LogoutCubit` leaves tokens behind when `endSession`
   throws; side effect in `build` (`item_detail_screen.dart:114`); `PageController` rebuilt
   per frame (`item_card_view.dart:71`).
 - Localize "Logout" (`setting_screen.dart:72`); fix "Elektric device" (`app_en.arb:22`).
+
+**Plan 2d shipped 2026-12-21** (both clients' lending-window editors, plus the three unseeded mobile fields above,
+plus `availableUntil` on the web create and edit forms). Deliberately not in it, and nobody should read the ticks
+above as the window feature being finished:
+- the backend still does not reject an invalid set — **2b**, above;
+- **the borrower never sees the windows.** Nothing in either client displays them on the item a borrower is
+  looking at; they only find out by getting `DATES_NOT_IN_INTERVAL` when they try to book. That is the half of the
+  feature the pilot's users actually meet, and it is still unwritten;
+- **a window cannot wrap the week.** `Fri → Mon` is refused by both clients because it is kept by the server and
+  matches nothing (`runbook.md`'s table). Owners will ask for it; expressing it needs a decision (two windows, or
+  a real wrap in `TimeIntervalModel`), not a client tweak;
+- the off-grid minute problem is papered over rather than solved: mobile shows a stored 09:07 exactly, and the web
+  accepts any minute, but nothing warns an owner that a window written before the editors existed may be nonsense.
 
 **Next.js**
 - `/about`, `/contact`, `/settings` are stubs; `/items` index redirects to `/my-area`.
