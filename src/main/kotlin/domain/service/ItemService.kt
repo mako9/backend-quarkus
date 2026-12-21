@@ -104,6 +104,7 @@ class ItemService {
         item.communityUuid = itemModel.communityUuid
         item.isActive = itemModel.isActive
         item.availability = ObjectMapper().writeValueAsString(itemModel.availability)
+        item.availableUntil = itemModel.availableUntil
         item.description = itemModel.description
         item.requiresApproval = itemModel.requiresApproval
         item.updatedAt = OffsetDateTime.now()

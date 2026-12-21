@@ -162,21 +162,101 @@ first; it is not a side effect of an unrelated PR.
     second caller, on the packaged artifact: an item with a Mon–Wed window answers a Friday booking with
     **400 `DATES_NOT_IN_INTERVAL`** and a Tuesday booking with **201**; after `availability` is set to `[]` the
     *same* Friday answers **201**. So `checkItemAvailability`'s `availability.isNotEmpty() &&` guard
-    (`ItemService.kt:485`) does mean *unrestricted*, and a phone-created item — mobile has no availability
-    editor yet — is bookable for any date until its owner sets a window on the web. That is the product
-    consequence of plan 2c, stated in the spec too, and it is the reason plan 2d's editor is worth doing.
-11. **Saving an item on mobile still loses two things the form does not carry.** Fixing `availability` made
-    mobile edit succeed for the first time, which exposed two older bugs of the same shape rather than causing
-    them: the screen rebuilds the request from its own fields, and `PATCH` replaces the row. So
-    (a) `availableUntil` is sent from `_selectedDate`, which only the date picker sets, while the *label* falls
-    back to the stored value (`item_edit_screen.dart:274` vs `:310`) — the owner sees their date, edits the
-    name, saves, and the date is gone; and (b) `_selectedCommunity` starts at 0 and is never seeded from
-    `item.communityUuid` (`:64`, `:309`), so an owner in two or more communities silently moves the item into
-    their first one, where their neighbours can no longer see it. Both are scoped to plan 2d (spec's Flutter
-    list). They are listed here, not fixed there, because the fix needs the community list's index resolved
-    against a loaded page, which is a change of its own size — but nobody should read item 9 as "mobile edit is
-    safe".
-12. **A lending window's offset is thrown away by the backend.** Sent
+    (`ItemService.kt:485`) does mean *unrestricted*, and a phone-created item — mobile had no availability editor
+    at the time of measuring — is bookable for any date until its owner sets one. That is the product consequence
+    of plan 2c, stated in the spec too, and it is the reason plan 2d's editor is worth doing. Both clients have
+    an editor as of 2026-12-21; what this entry measures about the *server* is unchanged, and an item with an
+    empty list is still unrestricted, by design.
+11. **`PATCH /api/user/item/{uuid}` never wrote `available_until`, and the mobile form showed a stored end date
+    a day early — both fixed 2026-12-21, after the first version of this entry got it wrong twice.** Fixing
+    `availability` made mobile edit succeed for the first time, which exposed two older bugs of the same shape:
+    the screen rebuilds the request from its own fields, so (a) `availableUntil` was sent from `_selectedDate`,
+    which only the date picker sets, while the *label* fell back to the stored value, and (b)
+    `_selectedCommunity` started at 0 and was never seeded from `item.communityUuid`, so an owner in two or more
+    communities silently moved the item into their first one. Plan 2d fixed both on the client. **The first
+    version of this entry then said the pair was fixed and that "the owner sees their date, edits the name,
+    saves, and the date is gone". The client half is true; the outcome was false, in both directions.** Measured
+    on the artifact:
+
+    - `PATCH` with a *changed* `availableUntil` answers **200** and the following `GET` answers the **old**
+      date; `PATCH` with `availableUntil: null` leaves it set too. The same request body *does* update
+      `availability`, so it was never a broken call — `updateItem` assigned eleven columns and this was the
+      twelfth (`ItemService.kt:98-109`). `insertItem` writes it, which is why the 2026-12-21 measurement above
+      is correct and proved nothing about the edit path: it created the item with the date and never re-saved it.
+    - The mobile *label* was a day early for every owner east of Greenwich. `DateTime.parse` of the API's UTC
+      text keeps it UTC, and `DateFormat` formats that DateTime's own calendar fields, so an item whose owner
+      picked 30 December displayed 29 December while the web's date input displayed 30 December. The written
+      value was never wrong (`JsonUtil` emits the instant's own offset), which is what kept it invisible: the
+      payload was right and the screen was not.
+
+    So "the date is gone" was never this entry's bug — PATCH could not remove what it could not write — while
+    "fixed" was written about a field that still did not save. Both readings cost the same to a user: an item
+    with an end date set at creation could never be extended or re-opened from either client, and the owner was
+    shown a date that was not the one they chose. The server line is one assignment, guarded by two tests that
+    assert the **re-read entity** rather than the returned model (`ItemServiceTest`: a dropped assignment still
+    shows the new value in the response, because `updateItem` builds it from the instance it just edited); the
+    display fix is `.toLocal()` in `Item.fromJson`, guarded by a widget test that reads the fixture through
+    `Item.fromJson` — the first version of that test handed itself a hand-built `DateTime`, skipped the parse
+    entirely, and stayed green through both bugs. Run the Flutter suite with `TZ=Europe/Berlin`; on a UTC runner
+    the two clients agree by accident, which is the blind spot, not the norm.
+12. **A lending window set that the server dislikes is accepted with HTTP 200 and then silently
+    disappears.** `TimeIntervalModel.parseJsonString` wraps the whole parse *and* the interval validation in
+    `catch (e: Exception) { println(...); emptyList() }` (`TimeIntervalModel.kt:46-56`), so an item whose stored
+    windows fail `areTimeIntervalModelsValid` answers `"availability": []` forever after. Measured on the artifact:
+    a zero-length window (`Tue 10:00–10:00`), two windows whose endpoints *touch* (`Mon 09–12` + `Mon 12–17`), an
+    exact duplicate, or a nested pair all return **200 on write**, and the following `GET` answers `[]` — after
+    which a Saturday booking is **accepted**, because no window means no restriction. The owner believes they have
+    restricted the item; the item is in fact bookable any date, and nothing in the response says so. Two
+    neighbouring shapes are *also* accepted and kept but can never match a booking — `startDayOfWeek >
+    endDayOfWeek`, and a same-day window whose end time precedes its start — so the item becomes unbookable with no
+    explanation. Fixing this belongs with plan 2b: reject an invalid set on write with a 400 that says which window
+    is at fault, rather than emptying it on read. **The server still behaves exactly as described above: nothing
+    about the 200-then-empty has been fixed.** What changed on 2026-12-21 is client-side — both editors refuse
+    these shapes before the request goes out, in `frontend-nextjs/app/lib/availability.ts` and
+    `frontend_flutter/lib/model/availability_rules.dart`, one rule set written twice. Their test files carry the
+    same 23-row table — 14 measured rows, 3 derived from them, 4 client guards for shapes the server was never
+    probed with, and 2 that pin the order of the checks (a reorder survives all the verdict rows). The two tables
+    are diffed by `docs/scripts/compare_availability_tables.py`, not by eye. — asserting whole rejections including the row number, and the two tables were diffed
+    mechanically rather than by eye. A runbook row that used to end "…and then the item is bookable any day" now
+    ends "…and the owner is told which window to fix", for anybody using these two clients. Anyone at the API
+    directly is still in the old world, which is the point of item 12's title surviving this plan.
+
+    Two notes on what plan 2d changed in `CustomPicker`, one of them a correction to its own commit message. It
+    now renders nothing rather than throwing on an empty value list or a seed index outside it
+    (`DropdownButton(value: _values[_selectedIndex])` was unconditional, which is a `RangeError` on an empty
+    list). **That crash was latent, not live**: `item_edit_screen.dart` only builds the community picker
+    `if (_communityPage?.content.isNotEmpty == true)`, so the `?? List.empty()` next to it was dead code and no
+    owner ever saw the throw — plan 2d's brief asserted otherwise, and plan 2d's commit message for the widget
+    repeated it. What was genuinely missing, and what the seed parameter is for, is that `CustomPicker` could not
+    display a value it was handed at all: it started on index 0 and dropped the `key` it was constructed with, so
+    an editor that seeds rows from an item showed the wrong day until the owner re-picked it. The empty-list
+    behaviour is now defensive coverage with a test, not a bug fixed.
+13. **Nothing checks that the person booking an item is in the item's community — measured 2026-12-21, found by
+    chance while measuring `availableUntil`.** `alice` created a community and an item in it; `jdoe`, whose
+    `GET /api/user/community/my` answers `content: []` — he is in no community at all — read that item with
+    `GET /api/user/item/{uuid}` (**200**) and booked it with `POST /api/user/item/{uuid}/booking` (**201**). The
+    spec's baseline is that item visibility starts at community membership, so either the check is missing from
+    both endpoints or the baseline was never implemented. Pre-existing, and untouched here: plan 2d's one
+    `src/main` change is the `available_until` assignment above and nothing about membership — but it is an
+    authorisation fact about a pilot in which strangers lend each other
+    things, so it belongs here before the pilot rather than discovered during it. It needs its own probe (is
+    membership checked on `PATCH`, on cancel, on the image endpoints?), which is not a side effect someone should
+    get from another plan.
+14. **`mvn test` intermittently deadlocks in `ItemControllerTest.afterEach` — reproduced 2026-12-21, and not
+    caused by anything in this branch.** `ERROR: deadlock detected … while deleting tuple in relation "user"`.
+    Every `@AfterEach` calls `entityUtil.deleteAllData()`, which issues full-table `delete from …` statements, and
+    two Quarkus test instances' cleanups can deadlock against each other in the same database. Observed four times
+    in one working session, three times with `ps aux | grep surefire` returning **no processes** — so the obvious
+    explanation (a previous run still shutting down) is *wrong*; this entry asserted it when first written, and
+    the counter-evidence is the point. What is known: it is nondeterministic, it is not an assertion failure, and
+    it is **not always fatal** — one run logged the same deadlock, counted `Tests run: 151, Failures: 0, Errors: 0`
+    and finished `BUILD SUCCESS`, because the throw happened inside a `finally`-style path after the test had
+    already been tallied. So a run can be green over it and a run can be red over it, which is worse than a
+    reliable failure. Nothing here changes it: it appeared equally on `feature/complete-booking-logic` with no
+    changes on top. Reducing it is a CI concern for Phase 5 (a database per run, or scoped cleanup instead of
+    full-table deletes); meanwhile, do not read a single green `mvn test` as proof of anything and do not chase the
+    deadlock as if it were a defect in whatever you just wrote.
+15. **A lending window's offset is thrown away by the backend.** Sent
     `{"startTimeAt":"08:30+01:00","endTimeAt":"12:00+01:00"}`, the artifact answers
     `{"startTimeAt":"08:30Z","endTimeAt":"12:00Z"}` — `TimeIntervalModel` keeps `startTimeAtInMinute` and
     `DateTimeUtils` re-emits in UTC, so "half past eight in Berlin" is stored as "half past eight UTC" and
@@ -264,3 +344,90 @@ ignores unknown properties, and the 400 recorded on 2026-11-23 came from a body 
 fields rather than from the unknown ones; that claim had reached the spec, the Flutter model's comment, and
 `frontend-nextjs/app/models/item.ts`, and all three now say what was measured instead. And the offset row is a
 backend defect nobody had noticed.
+
+### 2026-11-25, plan 2d pre-flight: what the artifact accepts as a lending window
+
+Packaged jar, compose stack, token as `alice`, bookings as `jdoe`. Every row is a `POST /api/user/item/` with the
+windows in the left column, read back with `GET`, then a booking attempted. This is the contract plan 2d's editor
+is written against.
+
+| Windows sent | Write | `GET` answers | Saturday booking |
+|---|---|---|---|
+| `Mon–Wed 09:00–17:00` | 200 | the same four fields, verbatim | 400 `DATES_NOT_IN_INTERVAL` |
+| `Tue 10:00–12:00` | 200 | verbatim | 400 |
+| `Mon 09:00–12:00` + `Thu 14:00–18:00` | 200 | verbatim, order preserved | 400 |
+| `Mon–Sun 00:00–23:59` (whole week) | 200 | verbatim | **201** — correctly, it covers Saturday |
+| `Mon 23:59 → Tue 00:01` | 200 | verbatim | 400 |
+| `Tue 10:00–10:00` (zero length) | 200 | **`[]`** | **201 — unrestricted** |
+| `Mon 09–12` + `Mon 12–17` (touching) | 200 | **`[]`** | **201 — unrestricted** |
+| the same window twice | 200 | **`[]`** | **201 — unrestricted** |
+| `Mon–Wed 09–17` nested in `Mon–Thu 08–18` | 200 | **`[]`** | **201 — unrestricted** |
+| whole week + any second window | 200 | **`[]`** | **201 — unrestricted** |
+| `Mon 09–12` + `Mon 12:01–17` (one-minute gap) | 200 | verbatim | 400 |
+| `Mon–Wed 09–12` + `Wed 13–17` (days touch, times apart) | 200 | verbatim | 400 |
+| `Fri 09–17 → Mon` (`startDayOfWeek` > `endDayOfWeek`) | 200 | verbatim | 400, and **so is every other day** — the window can never match |
+| `Tue 12:00–10:00` (same day, backwards clock) | 200 | verbatim | 400, and nothing else matches either |
+
+Also measured here, and the reason **that** day neither client could restrict anything: `availability` appeared in
+the web app twice — the type in `app/models/item.ts` and `availability: itemData.availability` in
+`ownedItem.tsx:249` — and nowhere else, and `startDayOfWeek` appeared in **no** `.tsx` file in either client. There
+was no availability editor on the web or on mobile, so the only way an owner had ever set a window was by PUTting
+JSON at the API, as this table does. The spec's line that "the owner sets or changes the window on the web" was
+never true *before* plan 2d; both clients have an editor since 2026-12-21, and what follows is the contract those
+editors were written against rather than a description of what an owner can do.
+
+Bookings confirm the read side: a booking is allowed only when **one** window contains both its endpoints
+(`containsDates`, `TimeIntervalModel.kt:106`), so a Tue→Thu request against a `Mon–Wed` window is refused even
+though three of its days are inside, and `availableUntil` is checked before the windows, since a Friday past the
+date answers `DATE_EXCEEDS_AVAILABLE_UNTIL` rather than `DATES_NOT_IN_INTERVAL`.
+
+The client-side rule set both editors now use was written from this table and then run back over it: 17 of 17 rows
+predicted, including the two shapes the server keeps but can never match. `TimeIntervalModel.contains` has no
+wrap-around (`dayOfWeek >= start && <= end`), which is why `Fri → Mon` matches nothing, and its comparisons are
+inclusive at both ends, which is why windows that merely touch are invalid.
+
+### 2026-12-21, plan 2d: what "available until" actually enforces
+
+Packaged jar (the same `target/quarkus-app/quarkus-run.jar` as the 2026-11-25 table; `src/main` has not changed
+since `d50e638`, 2026-11-23), compose stack, token as `alice`, bookings as `jdoe`. This was the last thing plan 2d
+had to measure rather than assume: both clients now write the owner's picked day as an instant, and the field is
+labelled "Available until" / "Verfügbar bis", which a person reads as including that day.
+
+Item created with `availability: []` (so only the `availableUntil` check can refuse anything) and
+`availableUntil` = **local midnight of 30 December**, from each client's own wire form:
+
+| Sent | Answered |
+|---|---|
+| `2026-12-30T00:00:00+01:00` — what `JsonUtil.parseDateTime` writes (Flutter) | `2026-12-29T23:00:00Z` |
+| `2026-12-29T23:00:00.000Z` — what `dayInputToInstant` writes (web, CET) | `2026-12-29T23:00:00Z` |
+
+The same picked day means the same instant on both clients, which is the convention plan 2d chose and is now
+measured rather than asserted. Bookings as `jdoe`, starting three days earlier:
+
+| Booking `endAt` | Result |
+|---|---|
+| `2026-12-29T23:00:00.000Z` — local midnight **on** 30 December, i.e. what either client sends when the borrower picks 30 December as the end date | **201** |
+| `2026-12-30T22:59:00.000Z` — 23:59 on 30 December | 400 `DATE_EXCEEDS_AVAILABLE_UNTIL` |
+| `2026-12-30T23:00:00.000Z` — local midnight on 31 December | 400 `DATE_EXCEEDS_AVAILABLE_UNTIL` |
+
+`checkItemAvailability` is `endAt > availableUntil` (`ItemService.kt:481`), so the comparison is inclusive at the
+stored instant. **Verdict: the label is honest, and nothing in 2d needs a day of fudge.** An owner who picks
+30 December and a borrower who picks 30 December agree, because both write that day's *first* minute and the check
+admits equality — the picked day is still reachable.
+
+What that rests on, and worth knowing before anyone "improves" one side: the day is reachable **because both ends
+use midnight**. A booking that ends at 23:59 on the picked day is refused, so "until 30 December" does not mean
+"bookable through the end of the 30th" — an end date is end-exclusive at the start of its day on both clients
+(already true of bookings before 2d: `booking_service.dart` sends the picked `DateTime`, which a date picker hands
+back at midnight). Change either field to end-of-day without the other and every owner loses a day without seeing
+it. Whether an end date *should* mean the end of that day is a product question for 2b, not a 2d edit.
+
+**Fixed by the review pass the same day, and it is worth recording which of the two readings was wrong when.**
+`updateItem` now assigns `item.availableUntil = itemModel.availableUntil` (`ItemService.kt:107`), and
+`ItemServiceTest` gained `when updating an item's available-until, then the new date is persisted` and
+`when clearing an item's available-until, then the cleared date is persisted`. Both assert the **re-read
+entity**, not the returned model: `updateItem` builds its response from the in-memory instance it has just
+edited, so a dropped assignment still answers the new value and the response is not evidence. This was not
+re-measured on a running artifact — the tests are the measurement, and they run against the real database. The
+mobile display fix is `Item.fromJson`'s `.toLocal()`, which is what makes the label, the date picker's starting
+day and the web's date input agree on the owner's day.
