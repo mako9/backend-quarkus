@@ -193,6 +193,45 @@ class ItemServiceTest {
         assertTrue(updatedItem.updatedAt > itemOne.createdAt)
     }
 
+    /**
+     * `PATCH /api/user/item/{uuid}` rebuilds the whole row from the request body, so every column the form
+     * carries has to be assigned here or it silently keeps its old value while the endpoint answers 200. Both
+     * clients gained an "available until" control in plan 2d and both send that field, which made this a user
+     * visible defect rather than a dormant omission: an owner extending an item past its end date got a 200,
+     * and the neighbour was still refused with `DATE_EXCEEDS_AVAILABLE_UNTIL`.
+     *
+     * Asserted against the re-read entity rather than the returned model on purpose: `updateItem` builds its
+     * response from the same in-memory instance it just edited, so a dropped assignment still shows up as the
+     * new value in the response while the column keeps the old one. The response was never the evidence.
+     */
+    @Test
+    fun `when updating an item's available-until, then the new date is persisted`() {
+        val original = itemOne.availableUntil!!
+        val changed = original.plusDays(41)
+
+        val itemModel = ItemModel(itemOne)
+        itemModel.availableUntil = changed
+        itemService.updateItem(itemModel)
+
+        assertOffsetDateTimeEquals(changed, Item.find("uuid", itemOne.uuid).singleResult().availableUntil)
+    }
+
+    /**
+     * The same column read the other way: clearing the end date is how an owner re-opens an item for lending
+     * after it ran out, so `null` has to reach the database instead of leaving the item permanently closed to
+     * its neighbours.
+     */
+    @Test
+    fun `when clearing an item's available-until, then the cleared date is persisted`() {
+        assertNotNull(itemOne.availableUntil)
+
+        val itemModel = ItemModel(itemOne)
+        itemModel.availableUntil = null
+        itemService.updateItem(itemModel)
+
+        assertNull(Item.find("uuid", itemOne.uuid).singleResult().availableUntil)
+    }
+
     @Test
     fun `when updating item of other user, then exception is thrown`() {
         val itemModel = ItemModel(itemOne)
