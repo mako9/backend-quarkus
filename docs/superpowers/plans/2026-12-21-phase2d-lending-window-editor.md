@@ -952,7 +952,7 @@ testWidgets('an index past the end renders nothing instead of throwing', (tester
 });
 ```
 
-`_wrap` is the same `MaterialApp(home: child)` helper as `test/widget/item_edit_screen_test.dart:20`; copy it rather than creating a shared test util for three lines. Material is the default test platform, so the `DropdownButton` branch is what runs; the Cupertino branch gets the same two guards. Run → FAIL (no named parameter `initialIndex`). Then implement in `lib/widget/element/custom_picker.dart`: `CustomPicker(List<String> values, PickerIndexCallback onSelect, {super.key, int initialIndex = 0})`, store `_initialIndex`, pass `initialIndex` plus `key` into both private widgets, add `{super.key}` to both, and in both states resolve `final index = _inRange(widget._initialIndex) ? widget._initialIndex : null;` returning `const SizedBox.shrink()` when null (for Cupertino: render the button disabled/empty rather than `widget._values[index]`). `_inRange` is `index >= 0 && index < widget._values.length`.
+`_wrap` is `test/widget/item_edit_screen_test.dart:20`'s helper plus a `Scaffold`: `MaterialApp(home: Scaffold(body: Center(child: child)))`. **Amended during execution:** copying it verbatim failed with "No Material widget found" on a bare `DropdownButton` — `home:` alone has no `Material` ancestor, and the edit screen only gets away with it because the screen brings its own `Scaffold`. Copy three lines rather than build a shared test util, but copy the working three lines. Material is the default test platform, so the `DropdownButton` branch is what runs; the Cupertino branch gets the same two guards. Run → FAIL (no named parameter `initialIndex`). Then implement in `lib/widget/element/custom_picker.dart`: `CustomPicker(List<String> values, PickerIndexCallback onSelect, {super.key, int initialIndex = 0})`, store `_initialIndex`, pass `initialIndex` plus `key` into both private widgets, add `{super.key}` to both, and in both states resolve `final index = _inRange(widget._initialIndex) ? widget._initialIndex : null;` returning `const SizedBox.shrink()` when null (for Cupertino: render the button disabled/empty rather than `widget._values[index]`). `_inRange` is `index >= 0 && index < widget._values.length`.
 
 Run → PASS. `flutter analyze` clean, `dart format --output=none --set-exit-if-changed lib test` clean.
 
@@ -1031,7 +1031,7 @@ Run `flutter gen-l10n` (or any `flutter test`, which regenerates) and confirm `l
 
 - [ ] **Step 2: Write the failing widget test**
 
-Create `frontend_flutter/test/widget/availability_editor_test.dart` with its own `_wrap` (`MaterialApp` + the four delegates, `supportedLocales: [Locale('en')]`, exactly as `test/widget/item_edit_screen_test.dart:20-31`), a collecting harness, and one helper — tapping a `CustomPicker` is a two-step interaction most tests need:
+Create `frontend_flutter/test/widget/availability_editor_test.dart` with its own `_wrap` (`MaterialApp` + the four delegates, `supportedLocales: [Locale('en')]`, as `test/widget/item_edit_screen_test.dart:20-31` **and wrapped in a `Scaffold`** — the editor contains `CustomPicker`s, and `DropdownButton` asserts on a `Material` ancestor, which a bare `home:` does not provide; found by running Task 5's tests), a collecting harness, and one helper — tapping a `CustomPicker` is a two-step interaction most tests need:
 
 ```dart
 /// Holds the drafts the way the screen will, so the editor really is the stateless thing it claims to be,
