@@ -4,7 +4,7 @@
 
 **Goal:** Let an owner say when their thing can be lent — from the web *and* from a phone — and stop either client from quietly erasing what the other one set.
 
-**Architecture:** One rule set, written twice. A pure module per client (`app/lib/availability.ts`, `lib/model/availability_rules.dart`) holds the draft type, the wire conversions, and a validator that mirrors `TimeIntervalModel`; a form component per client draws editable rows over that module; the existing item forms stop hard-coding `availability: []` and start owning the state. The backend is not touched: it still accepts a bad window set with a 200 and then empties it (runbook "What does not work" 13), so **the clients are the only thing standing between an owner and an item they believe is restricted** — which is why the two rule sets must be one table, reviewed side by side.
+**Architecture:** One rule set, written twice. A pure module per client (`app/lib/availability.ts`, `lib/model/availability_rules.dart`) holds the draft type, the wire conversions, and a validator that mirrors `TimeIntervalModel`; a form component per client draws editable rows over that module; the existing item forms stop hard-coding `availability: []` and start owning the state. The backend is not touched: it still accepts a bad window set with a 200 and then empties it (runbook "What does not work" 12), so **the clients are the only thing standing between an owner and an item they believe is restricted** — which is why the two rule sets must be one table, reviewed side by side.
 
 **Tech Stack:** Next.js pages-router + React 19 + `next-i18next` 16 + jest (`@testing-library/react`); Flutter 3.41.9 / Dart 3.11.5 (`flutter_test`, `mockito`); Quarkus backend as the wire contract only.
 

@@ -679,7 +679,7 @@ Task 6**, where it belongs with the artifact that has to emit it.
   define the window as "in the item's timezone" and say which. Both clients are affected, and no client can fix
   it — the value is gone before the response.
 - **An invalid lending-window set is accepted and then silently emptied** (found 2026-11-25, measured on the
-  artifact — `runbook.md`, "What does not work" 13 and the plan 2d pre-flight table). `parseJsonString` catches
+  artifact — `runbook.md`, "What does not work" 12 and the plan 2d pre-flight table). `parseJsonString` catches
   every exception *including its own validation failure* and returns `emptyList()`
   (`TimeIntervalModel.kt:46-56`), so a zero-length window, two touching or nested windows, or a duplicate answers
   **200 on write** and then reads back as `[]` — which means *bookable on any date*. The owner's intended
@@ -761,16 +761,23 @@ Task 6**, where it belongs with the artifact that has to emit it.
 - `notification_screen.dart:26-27` marks everything read before the list is fetched.
 - `community_edit_screen.dart:156` `int.parse` on an empty radius; `:59-60` shows the
   create title in edit mode.
-- **Done 2026-12-21 (plan 2d).** `item_edit_screen.dart` never seeds `_selectedDate` from `_item.availableUntil`
-  when opening an existing item (`:63` initialises it null, `:80` only sets it on an explicit pick), while the
-  button *displays* the stored value (`:272-274`). Saving an edit without touching the picker therefore silently
-  clears "available until" (`:305`). Web is the mirror image: `pages/items/create.tsx:106` hardcodes
-  `availableUntil: null`, so the web UI cannot set it at all. Both sides now hold the item's own value until the
-  owner changes it, both offer a picker, and both mean the same instant by a picked day — local midnight, measured
-  equal on the artifact (`runbook.md`, 2026-12-21).
+- **Done 2026-12-21 (plan 2d) — but this bullet's stated consequence was wrong, and the real one was worse.**
+  `item_edit_screen.dart` never seeded `_selectedDate` from `_item.availableUntil`, and web was the mirror image:
+  `pages/items/create.tsx:106` hardcoded `availableUntil: null`, so the web UI could not set it at all. Both are
+  fixed: each form holds the item's own value until the owner changes it, both offer a picker, both mean the same
+  instant by a picked day (local midnight, measured equal on the artifact), and mobile gained a "no end date"
+  control so an owner can re-open an item they closed. **What "saving silently clears available until" missed is
+  that saving could not have cleared it: `updateItem` never assigned the column** (`ItemService.kt:98-109`), so an
+  end date set at creation could be neither changed nor removed from either client — an item stayed closed to its
+  neighbours for ever, with a 200 each time. Measured 2026-12-21, along with the second half: the phone *displayed*
+  the stored day one day early, because `DateTime.parse` keeps the API's UTC instant and `DateFormat` prints its
+  UTC calendar fields while the web's date input prints local ones (`runbook.md`, "What does not work" 11).
 - **Done 2026-12-21 (plan 2d).** `item_edit_screen.dart:303-304` used the wrong default community index when
   editing: the picker sat on 0, so saving an item that lives in another community moved it there. The form resolves
-  the item's own community against the loaded page and re-seeds the picker when it arrives.
+  the item's own community against the loaded page and re-seeds the picker when it arrives. That listener used to
+  re-seed *everything* on every cubit emission — the cubit asks for the item and its picture together, so a picture
+  arriving late restored the server's description, switches and categories (and, since 2d, the window drafts) over
+  whatever the owner had just typed; it seeds once now.
 - `item_service.dart:64` null cast; `LogoutCubit` leaves tokens behind when `endSession`
   throws; side effect in `build` (`item_detail_screen.dart:114`); `PageController` rebuilt
   per frame (`item_card_view.dart:71`).
@@ -788,6 +795,19 @@ above as the window feature being finished:
   a real wrap in `TimeIntervalModel`), not a client tweak;
 - the off-grid minute problem is papered over rather than solved: mobile shows a stored 09:07 exactly, and the web
   accepts any minute, but nothing warns an owner that a window written before the editors existed may be nonsense.
+
+*Review pass the same day, five findings, all confirmed before being acted on.* One was in the backend, which 2d
+had left untouched on the strength of a plan I wrote: `PATCH` had never assigned `available_until`, so the
+end-date control both clients gained wrote to nothing (fixed, `ItemService.kt:107`, with two tests that read the
+entity back rather than trusting the response). The others were in 2d's own work: the phone displayed a stored
+end date a day early while the web displayed the right one; a phone owner could set an end date and never take it
+off; the web's `requiresApproval` fallback was `false` against the server's and mobile's `true`, so an untouched
+web save auto-confirmed a stranger's booking; and the mobile listener re-seeded the whole form whenever the item's
+picture arrived, undoing whatever the owner had typed. Two rows were added to the shared table that no verdict can
+express — a row with no time *and* an out-of-range day, and `Fri→Mon 09:00–09:09` — because both rule files call
+their check order load-bearing and all 21 verdicts survive a reorder. The two tables are now compared by
+`backend-quarkus/docs/scripts/compare_availability_tables.py` rather than by eye, and that script is itself
+negative-tested: it reports a changed verdict, a changed row index and a dropped `measured RB n` citation.
 
 **Next.js**
 - `/about`, `/contact`, `/settings` are stubs; `/items` index redirects to `/my-area`.
