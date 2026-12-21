@@ -6,6 +6,13 @@
 
 **Architecture:** One rule set, written twice. A pure module per client (`app/lib/availability.ts`, `lib/model/availability_rules.dart`) holds the draft type, the wire conversions, and a validator that mirrors `TimeIntervalModel`; a form component per client draws editable rows over that module; the existing item forms stop hard-coding `availability: []` and start owning the state. The backend is not touched: it still accepts a bad window set with a 200 and then empties it (runbook "What does not work" 12), so **the clients are the only thing standing between an owner and an item they believe is restricted** — which is why the two rule sets must be one table, reviewed side by side.
 
+**Amended while executing.** "The backend is not touched" held for the plan's own scope and then stopped being
+true: the review pass found that `updateItem` never assigned `available_until`, so the end-date control this plan
+put in both clients wrote to nothing on save. One assignment plus two tests, in `ItemService` — not a scope
+expansion but the smallest change that makes this plan's own feature work. The *invalid-set* defect above is
+still untouched and still 2b's, and the argument in the sentence beside it is unchanged: the clients remain the
+only thing standing between an owner and an item they believe is restricted.
+
 **Tech Stack:** Next.js pages-router + React 19 + `next-i18next` 16 + jest (`@testing-library/react`); Flutter 3.41.9 / Dart 3.11.5 (`flutter_test`, `mockito`); Quarkus backend as the wire contract only.
 
 **Spec:** `backend-quarkus/docs/superpowers/specs/2026-11-22-pilot-readiness-design.md` — Phase 2's *Next.js* list (availability editor, `availableUntil`) and *Flutter* list (availability editor, the edit-screen data-loss siblings). Plan 2d, the last of Phase 2's four plans (2 auth, 2b backend logic, 2c mobile availability type, 2d this).
