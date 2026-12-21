@@ -996,7 +996,7 @@ community."
   }
   ```
   Widget keys the tests use: `availability-add`, `availability-remove-<i>`, `availability-start-day-<i>`, `availability-end-day-<i>`, `availability-start-hour-<i>`, `availability-start-minute-<i>`, `availability-end-hour-<i>`, `availability-end-minute-<i>`.
-- Weekday labels come from `MaterialLocalizations.of(context).shortWeekdays` — Monday-first for both supported locales (`en`, `de` via `GlobalMaterialLocalizations`, `main.dart:52-55`), so index `i` is day `i + 1` with no new day keys in either `.arb` file. Do not add weekday strings to the ARBs.
+- Weekday labels are **the app's own seven strings** (`availability_dayMon` … `availability_daySun`, `Mon Tue Wed Thu Fri Sat Sun` / `Mo Di Mi Do Fr Sa So`), listed in that order in `build`, so index `i` is day `i + 1`. **Amended during execution:** this bullet told Task 6 to use `MaterialLocalizations.of(context).shortWeekdays`, which does not exist — `flutter analyze` fails with "The getter 'shortWeekdays' isn't defined" on Flutter 3.41.9. What that class does expose is `narrowWeekdays`, which is single letters and Sunday-first (`S M T W T F S`: 'S' for both Saturday and Sunday, 'T' for three days), unusable in a menu a person picks from; and its `firstDayOfWeekIndex` is `0` = Sunday for `en`, so "Monday-first in both locales" was false for `en` as well. `intl`'s `DateFormat.E(locale)` could produce CLDR's short names, but only for locales whose date symbols the delegates happened to load — a second failure mode for seven words the app's own catalogues already hold.
 - Each time is two `CustomPicker`s, an hour (00–23) and a minute (`00 15 30 45 59`), so every control on the screen is the same two-tap interaction, nothing has to be typed, and no widget test has to drive `showTimePicker`, whose entry mode changes with platform and theme. A minute that is not on that grid — `09:07` off a direct API write — joins **its own row's** list of choices and is selected, so the picker can never display a time that is not the row's value, and an owner cannot overwrite a minute they never chose. Windows composed on the web at any minute stay readable and editable here.
 - Each picker carries two keys and both matter: the **outer** `KeyedSubtree(key: Key('availability-end-day-$i'))` is the stable handle the tests (and a future accessibility pass) use, and the **inner** `ValueKey('availability-end-day-$i-$value')` on the `CustomPicker` is what makes it re-seed, because `CustomPicker`'s own `_selectedIndex` is internal state and a row list that changes length hands each position whatever state that position had. Dropping either key breaks one of those two things silently.
 
@@ -1017,6 +1017,13 @@ community."
 "availability_emptyWindow": "Window {row} starts and ends at the same moment, so nothing can be booked in it.",
 "availability_endsBeforeStart": "Window {row} ends before it starts on that day.",
 "availability_overlaps": "Window {a} and window {b} touch or overlap. Leave a gap between them.",
+  "availability_dayMon": "Mon",
+  "availability_dayTue": "Tue",
+  "availability_dayWed": "Wed",
+  "availability_dayThu": "Thu",
+  "availability_dayFri": "Fri",
+  "availability_daySat": "Sat",
+  "availability_daySun": "Sun",
 "@availability_timeInvalid": { "placeholders": { "row": { "type": "String" } } },
 "@availability_dayInvalid": { "placeholders": { "row": { "type": "String" } } },
 "@availability_invertedWeek": { "placeholders": { "row": { "type": "String" } } },
@@ -1024,6 +1031,8 @@ community."
 "@availability_endsBeforeStart": { "placeholders": { "row": { "type": "String" } } },
 "@availability_overlaps": { "placeholders": { "a": { "type": "String" }, "b": { "type": "String" } } }
 ```
+
+The seven `availability_day*` keys are in week order on purpose: the editor builds its list in that order, so `index + 1` is the wire's `DayOfWeek` number with no lookup table to get wrong. German: `Mo Di Mi Do Fr Sa So`. (No `@…placeholders` metadata for them — they take none.)
 
 German: `Ausleihzeiten`; hint "Leer lassen, um Buchungen an jedem Tag zu erlauben. Eine Buchung muss komplett in ein Zeitfenster passen, und ein Fenster kann nicht von Freitag auf Montag übergreifen."; `Fenster hinzufügen`; `Entfernen`; `Von`; `Bis`; and the six messages mirroring the web copy ("Fenster {row} hat keine gültige Uhrzeit." / "…keinen gültigen Wochentag." / "…endet in der Woche vor seinem Start. Ein Fenster kann nicht von Freitag auf Montag übergreifen." / "…startet und endet im selben Moment, gebucht werden kann darin nichts." / "…endet an diesem Tag vor seinem Start." / "Fenster {a} und Fenster {b} berühren oder überlappen sich. Lass eine Lücke dazwischen.").
 
@@ -1146,7 +1155,7 @@ Create `frontend_flutter/lib/widget/item/availability_editor.dart`. Header comme
 /// clients says the same thing about the same bad set.
 ```
 
-Per row, a `Column` inside a `Padding`, keyed `Key('availability-row-$i')`. `weekdays` is `MaterialLocalizations.of(context).shortWeekdays`, computed once in `build` (Monday-first in both supported locales, so `index + 1` is the wire's day number):
+Per row, a `Column` inside a `Padding`, keyed `Key('availability-row-$i')`. `weekdays` is the seven `availability_day*` strings in Mon…Sun order, built once in `build`, so `index + 1` is the wire's day number (see the Interfaces bullet for why not the platform's weekday symbols):
 
 ```dart
 Row(children: [
@@ -1224,9 +1233,10 @@ git commit -m "feat: an owner can compose lending windows on a phone" \
 changes length cannot leave a picker showing another row's choice. Times are hour and minute pickers over the
 quarter-hour grid plus :59, and a window that arrived off-grid joins its own list of minutes rather than
 being rounded, so a row never shows a time that is not its value." \
-  -m "Weekday labels are MaterialLocalizations.shortWeekdays, Monday-first for both supported locales, so no
-day names were added to either catalogue. The empty list says out loud that it means 'any day', because that
-is what the backend does with it."
+  -m "Weekday labels are the app's own seven strings in Mon..Sun order, so index + 1 is the wire's DayOfWeek
+number. MaterialLocalizations has no short-weekday list in this Flutter, and its narrowWeekdays is Sunday-first
+single letters. The empty list says out loud that it means 'any day', because that is what the backend does
+with it."
 ```
 
 ---
