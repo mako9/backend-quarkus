@@ -242,6 +242,15 @@ first; it is not a side effect of an unrelated PR.
     things, so it belongs here before the pilot rather than discovered during it. It needs its own probe (is
     membership checked on `PATCH`, on cancel, on the image endpoints?), which is not a side effect someone should
     get from another plan.
+15. **`mvn test` deadlocks in `ItemControllerTest.afterEach` when a previous run is still shutting down —
+    reproduced 2026-12-21, not caused by anything in this branch.** `ERROR: deadlock detected … while deleting
+    tuple in relation "user"`, with `Tests run: 151, Failures: 0, Errors: 1`. Every `@AfterEach` calls
+    `entityUtil.deleteAllData()`, which issues full-table `delete from user` statements; the previous run's
+    Quarkus instance can still be closing its connections while the new run's cleanup is deleting the same rows,
+    and the two deadlock. The tell is a leftover `java -cp …surefire…` process: `ps aux | grep surefire`, wait
+    for it, re-run — 151 green on the second attempt, twice today. It is not an assertion failure and not a
+    production concern, but it *is* a CI concern, because a runner that reuses a JVM or overlaps invocations will
+    show it as a red suite. Belongs to Phase 5's CI work, not to a client plan.
 14. **A lending window's offset is thrown away by the backend.** Sent
     `{"startTimeAt":"08:30+01:00","endTimeAt":"12:00+01:00"}`, the artifact answers
     `{"startTimeAt":"08:30Z","endTimeAt":"12:00Z"}` — `TimeIntervalModel` keeps `startTimeAtInMinute` and
